@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PN Junction Simulator</title>
+<style>
+:root{--bg:#eef1ec;--panel:#f9faf7;--ink:#17262c;--mute:#5d6e72;--line:#cdd6d0;--p:#b02f74;--n:#1d5cc4;--fermi:#b8860b;--ok:#17262c;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1a1e;--panel:#17262c;--ink:#e6efe9;--mute:#93a6a8;--line:#2c4047;--p:#ee77ae;--n:#6fa3f5;--fermi:#e8b93c;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0f1a1e;--panel:#17262c;--ink:#e6efe9;--mute:#93a6a8;--line:#2c4047;--p:#ee77ae;--n:#6fa3f5;--fermi:#e8b93c;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Bricolage Grotesque",system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1000px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:clamp(1.6rem,4vw,2.3rem);margin:0 0 4px;letter-spacing:-.02em;line-height:1.1}
+.sub{color:var(--mute);margin:0 0 20px;max-width:62ch}
+.grid{display:grid;grid-template-columns:300px 1fr;gap:16px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+label{display:flex;justify-content:space-between;font-size:.9rem;margin-top:12px}
+label b{font-weight:600;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--n)}
+.row{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
+button{font:inherit;font-size:.85rem;padding:6px 10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:6px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px solid var(--n);outline-offset:2px}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+canvas{width:100%;display:block}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px;margin-top:12px}
+.stat{border-left:3px solid var(--line);padding-left:8px;font-size:.8rem;color:var(--mute)}
+.stat strong{display:block;font-size:1.05rem;color:var(--ink);font-variant-numeric:tabular-nums}
+h2{font-size:1rem;margin:0 0 8px}
+.note{margin-top:12px;font-size:.9rem;color:var(--mute);min-height:2.8em}
+.col{display:flex;flex-direction:column;gap:16px}
+</style>
+</head>
+<body>
+<main>
+<h1>PN junction simulator</h1>
+<p class="sub">Join p-type and n-type silicon and a depletion region forms. Change the doping, temperature and bias to see the energy bands bend and the diode current respond.</p>
+<div class="grid">
+ <div class="card">
+  <label for="na">p-side doping Nₐ <b id="naV"></b></label>
+  <input id="na" type="range" min="14" max="18" step="0.1" value="16">
+  <label for="nd">n-side doping N_d <b id="ndV"></b></label>
+  <input id="nd" type="range" min="14" max="18" step="0.1" value="16">
+  <label for="T">Temperature <b id="TV"></b></label>
+  <input id="T" type="range" min="200" max="450" step="1" value="300">
+  <label for="V">Applied bias <b id="VV"></b></label>
+  <input id="V" type="range" min="-1" max="0.9" step="0.01" value="0">
+  <div class="row">
+    <button id="eq">Zero bias</button>
+    <button id="fw">Forward 0.65 V</button>
+    <button id="rv">Reverse −1 V</button>
+  </div>
+  <div class="note" id="note"></div>
+ </div>
+ <div class="col">
+  <div class="card">
+   <h2>Energy bands</h2>
+   <canvas id="bands" width="640" height="300" role="img" aria-label="Energy band diagram of the PN junction"></canvas>
+  </div>
+  <div class="card">
+   <h2>Current vs. voltage</h2>
+   <div class="row" style="margin:0 0 8px">
+    <button id="lin" aria-pressed="true">Linear</button>
+    <button id="log" aria-pressed="false">Log |I|</button>
+   </div>
+   <canvas id="iv" width="640" height="260" role="img" aria-label="Diode I-V curve"></canvas>
+   <div class="stats">
+    <div class="stat">Built-in potential<strong id="sVbi"></strong></div>
+    <div class="stat">Depletion width<strong id="sW"></strong></div>
+    <div class="stat">Intrinsic ni<strong id="sNi"></strong></div>
+    <div class="stat">Current<strong id="sI"></strong></div>
+   </div>
+  </div>
+ </div>
+</div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const k=8.617e-5,q=1.602e-19,eps=11.7*8.854e-14;
+let logMode=false;
+function phys(){
+  const Na=Math.pow(10,+$('na').value),Nd=Math.pow(10,+$('nd').value),T=+$('T').value,V=+$('V').value;
+  const kT=k*T;
+  const Eg=1.17-4.73e-4*T*T/(T+636);
+  const Nc=2.8e19*Math.pow(T/300,1.5),Nv=1.04e19*Math.pow(T/300,1.5);
+  const ni=Math.sqrt(Nc*Nv)*Math.exp(-Eg/(2*kT));
+  const dn=kT*Math.log(Nc/Nd),dp=kT*Math.log(Nv/Na);
+  const Vbi=Math.max(0.05,Eg-dn-dp);
+  const Vb=Math.max(0.02,Vbi-V);
+  const W=Math.sqrt(2*eps*Vb/q*(1/Na+1/Nd))*1e7; // nm
+  const ni300=Math.sqrt(2.8e19*1.04e19)*Math.exp(-1.124/(2*k*300));
+  const Is=3e-14*Math.pow(ni/ni300,2)*(2e16/(Na+Nd));
+  const cur=v=>Is*(Math.exp(Math.min(v,1.2)/kT)-1);
+  return {Na,Nd,T,V,kT,Eg,ni,dn,dp,Vbi,Vb,W,Is,cur};
+}
+function col(n){return getComputedStyle(document.documentElement).getPropertyValue(n).trim()}
+function fmtI(i){const a=Math.abs(i);if(a>=1e-3)return (i*1e3).toFixed(2)+' mA';if(a>=1e-6)return (i*1e6).toFixed(2)+' µA';if(a>=1e-9)return (i*1e9).toFixed(2)+' nA';if(a>=1e-12)return (i*1e12).toFixed(2)+' pA';return (i*1e15).toFixed(2)+' fA'}
+function fmtE(x){const e=Math.floor(Math.log10(x));return (x/Math.pow(10,e)).toFixed(1)+'×10^'+e+' cm⁻³'}
+function sci(x){return '10^'+x.toFixed(1)+' cm⁻³'}
+
+function drawBands(s){
+  const c=$('bands'),g=c.getContext('2d'),W=c.width,H=c.height;
+  g.clearRect(0,0,W,H);
+  const ink=col('--ink'),mute=col('--mute'),P=col('--p'),N=col('--n'),F=col('--fermi'),line=col('--line');
+  const xj=W/2, fp=s.Nd/(s.Na+s.Nd);
+  const px=Math.min(W*0.8,(40+90*Math.log10(s.W/30+1))*W/700*1.4);
+  const xp=px*fp,xn=px*(1-fp);
+  const yScale=(H-90)/ (s.Eg+1.4); // px per eV
+  const y0=H-45; // energy 0 baseline (Ec on n side)
+  const ey=e=>y0-(e+s.Eg+0.1)*yScale + s.Eg*yScale; // shift so Ec_n sits mid-high
+  const Ec=x=>{const d=x-xj;
+    if(d<=-xp)return s.Vb;
+    if(d>=xn)return 0;
+    if(d<0){const t=(d+xp)/xp;return s.Vb-s.Vb*fp*t*t}
+    const t=(xn-d)/xn;return s.Vb*(1-fp)*t*t};
+  const Y=e=>y0-(e+s.Eg)*yScale+ s.Eg*yScale*0 - 0; // top = higher energy
+  const yy=e=>(H-30)-(e+s.Eg+0.0)*yScale*0.95; // Ev_n = -Eg
+  // region tints
+  g.globalAlpha=.1;g.fillStyle=P;g.fillRect(0,0,xj-xp,H);g.fillStyle=N;g.fillRect(xj+xn,0,W-xj-xn,H);
+  g.globalAlpha=.2;g.fillStyle=mute;g.fillRect(xj-xp,0,px,H);g.globalAlpha=1;
+  // bands
+  const draw=(f,color,w)=>{g.beginPath();for(let x=0;x<=W;x+=2){const y=yy(f(x));x?g.lineTo(x,y):g.moveTo(x,y)}g.strokeStyle=color;g.lineWidth=w;g.stroke()};
+  draw(x=>Ec(x),ink,3);
+  draw(x=>Ec(x)-s.Eg,ink,3);
+  // fermi levels
+  const EfN=-s.dn, EfP=-s.dn-s.V;
+  g.setLineDash([6,4]);g.strokeStyle=F;g.lineWidth=2;
+  g.beginPath();g.moveTo(0,yy(EfP));g.lineTo(xj,yy(EfP));g.stroke();
+  g.beginPath();g.moveTo(xj,yy(EfN));g.lineTo(W,yy(EfN));g.stroke();
+  g.setLineDash([]);
+  // carriers
+  const dots=(x0,x1,e,color,n)=>{g.fillStyle=color;for(let i=0;i<n;i++){const x=x0+(x1-x0)*((i*0.618+0.07*i*i)%1);g.beginPath();g.arc(x,yy(e(x))+ (i%3)*4-4,3,0,6.283);g.fill()}};
+  const nDots=Math.round(6+(Math.log10(s.Nd)-14)*6), pDots=Math.round(6+(Math.log10(s.Na)-14)*6);
+  dots(xj+xn+8,W-8,x=>0.05,N,nDots);
+  dots(8,xj-xp-8,x=>-s.Eg-0.05,P,pDots);
+  g.font='600 13px system-ui,sans-serif';g.textBaseline='middle';
+  g.fillStyle=P;g.fillText('p-type',12,18);g.fillStyle=N;g.fillText('n-type',W-60,18);
+  g.fillStyle=mute;g.fillText('depletion',xj-30,H-12);
+  g.fillStyle=ink;g.font='12px system-ui,sans-serif';
+  g.fillText('Ec',W-26,yy(0)-10);g.fillText('Ev',6,yy(-s.Eg)+ -s.Vb*0+ (yy(s.Vb-s.Eg)-yy(-s.Eg)) *0 + 12);
+  g.fillStyle=F;g.fillText('Fermi level',W-86,yy(EfN)-12);
+}
+
+function drawIV(s){
+  const c=$('iv'),g=c.getContext('2d'),W=c.width,H=c.height;
+  g.clearRect(0,0,W,H);
+  const ink=col('--ink'),mute=col('--mute'),line=col('--line'),N=col('--n'),P=col('--p');
+  const L=48,R=W-12,T=12,B=H-30;
+  const vx=v=>L+(v+1)/1.9*(R-L);
+  let yv,top,bot;
+  if(logMode){top=-1;bot=-15;yv=i=>T+(top-Math.log10(Math.max(Math.abs(i),1e-15)))/(top-bot)*(B-T)}
+  else{top=10e-3;bot=-2e-3;yv=i=>T+(top-i)/(top-bot)*(B-T)}
+  g.strokeStyle=line;g.lineWidth=1;g.font='11px system-ui,sans-serif';g.fillStyle=mute;g.textAlign='center';
+  for(let v=-1;v<=0.9;v+=0.5){g.beginPath();g.moveTo(vx(v),T);g.lineTo(vx(v),B);g.stroke();g.fillText(v.toFixed(1)+' V',vx(v),B+14)}
+  g.textAlign='right';
+  if(logMode){for(let e=-1;e>=-15;e-=2){const y=yv(Math.pow(10,e));g.beginPath();g.moveTo(L,y);g.lineTo(R,y);g.stroke();g.fillText('1e'+e,L-4,y+4)}}
+  else{for(let m=-2;m<=10;m+=2){const y=yv(m*1e-3);g.beginPath();g.moveTo(L,y);g.lineTo(R,y);g.stroke();g.fillText(m+' mA',L-4,y+4)}
+    g.strokeStyle=ink;g.beginPath();g.moveTo(L,yv(0));g.lineTo(R,yv(0));g.stroke()}
+  // reference curve at 300K? only current params
+  g.beginPath();let started=false;
+  for(let v=-1;v<=0.9;v+=0.005){const y=yv(s.cur(v));if(y<T-2||y>B+2){started=false;continue}started?g.lineTo(vx(v),y):g.moveTo(vx(v),y);started=true}
+  g.strokeStyle=N;g.lineWidth=2.5;g.stroke();
+  const i=s.cur(s.V);const y=Math.min(B,Math.max(T,yv(i)));
+  g.fillStyle=P;g.beginPath();g.arc(vx(s.V),y,6,0,6.283);g.fill();
+}
+
+function update(){
+  const s=phys();
+  $('naV').textContent=sci(Math.log10(s.Na));$('ndV').textContent=sci(Math.log10(s.Nd));
+  $('TV').textContent=s.T+' K ('+(s.T-273).toFixed(0)+' °C)';$('VV').textContent=s.V.toFixed(2)+' V';
+  $('sVbi').textContent=s.Vbi.toFixed(2)+' V';
+  $('sW').textContent=s.W>=1000?(s.W/1000).toFixed(2)+' µm':s.W.toFixed(0)+' nm';
+  $('sNi').textContent=fmtE(s.ni);$('sI').textContent=fmtI(s.cur(s.V));
+  $('note').textContent=s.V>0.05?'Forward bias lowers the barrier, so the depletion region narrows and current grows exponentially.':
+    s.V<-0.05?'Reverse bias raises the barrier and widens the depletion region. Only a tiny leakage current flows.':
+    'At zero bias, diffusion and drift balance. The Fermi level is flat across the junction.';
+  drawBands(s);drawIV(s);
+}
+['na','nd','T','V'].forEach(id=>$(id).addEventListener('input',update));
+$('eq').onclick=()=>{$('V').value=0;update()};
+$('fw').onclick=()=>{$('V').value=0.65;update()};
+$('rv').onclick=()=>{$('V').value=-1;update()};
+$('lin').onclick=()=>{logMode=false;$('lin').setAttribute('aria-pressed',true);$('log').setAttribute('aria-pressed',false);update()};
+$('log').onclick=()=>{logMode=true;$('log').setAttribute('aria-pressed',true);$('lin').setAttribute('aria-pressed',false);update()};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',update);
+update();
+</script>
+</body>
+</html>
